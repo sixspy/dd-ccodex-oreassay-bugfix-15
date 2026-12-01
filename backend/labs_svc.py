@@ -21,6 +21,7 @@ class BenchBody(BaseModel):
 
 @router.get("")
 def list_benches(user=Depends(current_user)):
+    # BUGFIX-15 修复：化验台台账同窗带出占台者与争用痕计数，争用痕独立计，不充占成。
     with connect() as conn:
         rows = conn.execute("SELECT * FROM lab_benches ORDER BY id").fetchall()
         out = []
@@ -30,6 +31,23 @@ def list_benches(user=Depends(current_user)):
                 "SELECT COUNT(*) c FROM assay_runs WHERE bench_id=? AND status='running'", (r["id"],)
             ).fetchone()["c"]
             item["running_assays"] = busy
+            bench_key = f"bench:{r['id']}"
+            held = conn.execute(
+                """
+                SELECT holder FROM lock_events
+                WHERE resource_key=? AND action='acquire'
+                AND id > COALESCE(
+                  (SELECT MAX(id) FROM lock_events WHERE resource_key=? AND action='release'), 0
+                )
+                ORDER BY id DESC LIMIT 1
+                """,
+                (bench_key, bench_key),
+            ).fetchone()
+            item["lock_holder"] = held["holder"] if held else ""
+            item["contention_count"] = conn.execute(
+                "SELECT COUNT(*) c FROM audit_logs WHERE target=? AND action='lock.contention'",
+                (bench_key,),
+            ).fetchone()["c"]
             out.append(item)
         return out
 

@@ -85,10 +85,20 @@ def seal_sample(sample_id: int, user=Depends(require_roles("assayer", "admin")))
             raise HTTPException(409, "仅草稿样可封样")
         require_lot_open(conn, row["lot_id"])
         now = time.time()
-        conn.execute(
+        # BUGFIX-15 修复：封样状态与 sealed_at/sealed_by 同窗补齐，禁状态先行、时刻缺位。
+        cur = conn.execute(
             "UPDATE sample_seals SET status='sealed', sealed_at=?, sealed_by=? WHERE id=?",
             (now, user["username"], sample_id),
         )
+        if cur.rowcount != 1:
+            conn.rollback()
+            raise HTTPException(500, "封样回写失败")
+        sealed = conn.execute(
+            "SELECT status, sealed_at, sealed_by FROM sample_seals WHERE id=?", (sample_id,)
+        ).fetchone()
+        if sealed["status"] != "sealed" or not sealed["sealed_at"] or not sealed["sealed_by"]:
+            conn.rollback()
+            raise HTTPException(500, "封样时刻同窗补齐校验失败")
         record_change(conn, "sample_seals", sample_id, "status", "draft", "sealed", user["username"])
         audit(conn, user["username"], "sample.seal", row["code"], "封样冻结")
         conn.commit()

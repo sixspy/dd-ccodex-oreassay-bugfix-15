@@ -87,23 +87,39 @@ def list_active(user=Depends(current_user)):
 
 @router.post("/acquire")
 def acquire_lock(body: LockBody, user=Depends(require_roles("assayer", "admin"))):
+    # BUGFIX-15 修复「争用审计修锁」：同窗立即开写事务串行化双抢，禁双占。
     with connect() as conn:
-        ok = try_acquire(conn, body.resource_key, user["username"], body.reason)
-        if not ok:
-            row = conn.execute(
-                """
-                SELECT holder FROM lock_events
-                WHERE resource_key=? AND action='acquire'
-                ORDER BY id DESC LIMIT 1
-                """,
-                (body.resource_key,),
-            ).fetchone()
-            # BUGFIX-15 埋雷：争用败方仍写 success 审计
-            audit(conn, user["username"], "lock.acquire", body.resource_key, "success-loser")
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            ok = try_acquire(conn, body.resource_key, user["username"], body.reason)
+            if not ok:
+                row = conn.execute(
+                    """
+                    SELECT holder FROM lock_events
+                    WHERE resource_key=? AND action='acquire'
+                    ORDER BY id DESC LIMIT 1
+                    """,
+                    (body.resource_key,),
+                ).fetchone()
+                holder = row["holder"] if row else "未知"
+                # 修链审计班：败方只记争用痕（lock.contention），禁 success 冒充占台。
+                audit(
+                    conn,
+                    user["username"],
+                    "lock.contention",
+                    body.resource_key,
+                    f"争用未获台，占台者 {holder}；事由 {body.reason or '未填'}",
+                )
+                conn.commit()
+                raise HTTPException(409, f"化验台占用中：{holder}")
+            audit(conn, user["username"], "lock.acquire", body.resource_key, body.reason)
             conn.commit()
-            raise HTTPException(409, f"化验台占用中：{row['holder'] if row else '未知'}")
-        audit(conn, user["username"], "lock.acquire", body.resource_key, body.reason)
-        conn.commit()
+        except HTTPException:
+            raise
+        except Exception:
+            conn.rollback()
+            raise
         return {"ok": True, "resource_key": body.resource_key}
 
 

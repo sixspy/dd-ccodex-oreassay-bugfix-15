@@ -29,6 +29,7 @@ class AssayResultBody(BaseModel):
 
 @router.get("")
 def list_assays(user=Depends(current_user), sample_id: int | None = Query(None)):
+    # BUGFIX-15 修复：化验台账同窗带出化验台占台者，争用败方不得在在检口径里冒充占台。
     with connect() as conn:
         q = (
             "SELECT a.*, s.code sample_code, b.name bench_name FROM assay_runs a "
@@ -40,7 +41,22 @@ def list_assays(user=Depends(current_user), sample_id: int | None = Query(None))
             q += " AND a.sample_id=?"
             args.append(sample_id)
         q += " ORDER BY a.id DESC"
-        return rows_to_list(conn.execute(q, args).fetchall())
+        out = rows_to_list(conn.execute(q, args).fetchall())
+        for item in out:
+            bench_key = f"bench:{item['bench_id']}"
+            held = conn.execute(
+                """
+                SELECT holder FROM lock_events
+                WHERE resource_key=? AND action='acquire'
+                AND id > COALESCE(
+                  (SELECT MAX(id) FROM lock_events WHERE resource_key=? AND action='release'), 0
+                )
+                ORDER BY id DESC LIMIT 1
+                """,
+                (bench_key, bench_key),
+            ).fetchone()
+            item["bench_holder"] = held["holder"] if held else ""
+        return out
 
 
 @router.get("/{assay_id}")

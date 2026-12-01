@@ -6,6 +6,10 @@ window.OALabs = {
       const q = this.filter.trim().toLowerCase();
       if (!q) return this.rows;
       return this.rows.filter((r) => JSON.stringify(r).toLowerCase().includes(q));
+    },
+    // BUGFIX-15 修复：争用痕计数独立汇总，不并入占台口径。
+    totalContention() {
+      return this.rows.reduce((sum, r) => sum + (r.contention_count || 0), 0);
     }
   },
   watch: { refreshKey() { this.load(); } },
@@ -35,20 +39,23 @@ window.OALabs = {
     <p class="hint" v-if="loading">加载中…</p>
     <div class="table-wrap" v-else>
       <table class="data-table">
-        <thead><tr><th>code</th><th>name</th><th>location</th><th>instrument</th><th>status</th></tr></thead>
+        <thead><tr><th>code</th><th>name</th><th>location</th><th>instrument</th><th>status</th><th>占台者</th><th>争用痕</th></tr></thead>
         <tbody>
           <tr v-for="row in filtered" :key="row.id" :class="rowClass(row)">
             <td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.location }}</td><td>{{ row.instrument }}</td><td>{{ row.status }}</td>
+            <td>{{ row.lock_holder || "空闲" }}</td>
+            <td><span class="badge" :class="row.contention_count ? 'contention' : ''">{{ row.contention_count || 0 }} 条</span></td>
           </tr>
         </tbody>
       </table>
       <p class="foot" v-if="!filtered.length">暂无记录。</p>
-      <p class="foot">共 {{ filtered.length }} 条 · 接口 /api/labs</p>
+      <p class="foot">共 {{ filtered.length }} 台 · 争用痕合计 {{ totalContention }} 条（败方可稽，不占正式台） · 接口 /api/labs</p>
     </div>
     <section class="panel help">
       <h3>业务提示</h3>
       <p>矿批取样后须先封样冻结，才能出具正式品位证并回写交割吨位。</p>
       <p>扣湿锁定后方可交割；交割回写后方可发运放行。</p>
+      <p>开批争用败方只留争用痕，正式 success 审计零增，占台者以锁事件为准。</p>
     </section>
   </div>`
 };

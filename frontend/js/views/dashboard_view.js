@@ -1,12 +1,17 @@
 window.OADashboard = {
   props: ["refreshKey"],
-  data() { return { d: null, err: "" }; },
+  data() { return { d: null, labs: null, err: "" }; },
   watch: { refreshKey() { this.load(); } },
   async mounted() { await this.load(); },
   methods: {
+    // BUGFIX-15 修复：占台与争用痕分口径拉取，禁把败方痕算进占成。
     async load() {
-      try { this.d = await OAApi.dashboard(); this.err = ""; }
-      catch (e) { this.err = e.message; }
+      try {
+        const [dash, benches] = await Promise.all([OAApi.dashboard(), OAApi.labs()]);
+        this.d = dash;
+        this.labs = benches;
+        this.err = "";
+      } catch (e) { this.err = e.message; }
     }
   },
   template: `
@@ -27,9 +32,19 @@ window.OADashboard = {
           <div class="k">{{ k }}</div><div class="v">{{ v }}</div>
         </div>
       </div>
+      <h3>争用审计修锁口径</h3>
+      <p class="foot">正式占台 {{ occupiedBenches }} 台 · 争用痕 {{ contentionTotal }} 条（败方可稽，零增正式 success）。</p>
     </div>
   </div>`,
   computed: {
+    occupiedBenches() {
+      if (!this.labs) return 0;
+      return this.labs.filter((r) => !!r.lock_holder).length;
+    },
+    contentionTotal() {
+      if (!this.labs) return 0;
+      return this.labs.reduce((sum, r) => sum + (r.contention_count || 0), 0);
+    },
     statMap() {
       if (!this.d) return {};
       const d = this.d;

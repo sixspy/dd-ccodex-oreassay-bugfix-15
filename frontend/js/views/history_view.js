@@ -8,7 +8,9 @@ window.OAHistory = {
       try { this.timeline = await OAApi.timeline(); this.err = ""; }
       catch (e) { this.err = e.message; }
     },
-    fmtTs(ts) { if (!ts) return "—"; return new Date(ts * 1000).toLocaleString("zh-CN"); }
+    fmtTs(ts) { if (!ts) return "—"; return new Date(ts * 1000).toLocaleString("zh-CN"); },
+    // BUGFIX-15 修复：争用痕独立成行，禁与占成 success 同绿。
+    outcomeLabel(row) { return row.outcome === "contention" ? "争用痕" : "占成"; }
   },
   template: `
   <div class="view-history">
@@ -32,16 +34,19 @@ window.OAHistory = {
       </tbody>
     </table>
     <table class="data-table" v-show="timeline && tab==='audits'">
-      <thead><tr><th>操作者</th><th>动作</th><th>目标</th><th>说明</th><th>时间</th></tr></thead>
+      <thead><tr><th>操作者</th><th>动作</th><th>目标</th><th>口径</th><th>占台者</th><th>说明</th><th>时间</th></tr></thead>
       <tbody>
-        <tr v-for="row in (timeline && timeline.audits) || []" :key="'a'+row.id">
+        <tr v-for="row in (timeline && timeline.audits) || []" :key="'a'+row.id" :class="row.outcome === 'contention' ? 'row-contention' : ''">
           <td>{{ row.actor }}</td>
           <td>{{ row.action }}</td>
           <td>{{ row.target }}</td>
+          <td><span class="badge" :class="row.outcome === 'contention' ? 'contention' : 'success'">{{ outcomeLabel(row) }}</span></td>
+          <td>{{ row.holder || "—" }}</td>
           <td>{{ row.detail }}</td>
           <td>{{ fmtTs(row.created_at) }}</td>
         </tr>
       </tbody>
     </table>
+    <p class="foot" v-if="timeline && tab==='audits'">争用痕为开批争用败方可稽记录，不占正式台、不充 success。</p>
   </div>`
 };
